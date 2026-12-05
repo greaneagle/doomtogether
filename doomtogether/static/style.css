@@ -111,3 +111,22 @@ small { display: block; }
   .viewer main { width: 100%; }
   .account { grid-template-columns: 1fr auto auto; }
 }
+
+#mode-label { max-width: 13rem; }
+#feed-picker {
+  pointer-events: auto;
+  width: min(80vw, 20rem);
+  display: grid;
+  gap: .75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: .85rem;
+  background: var(--panel);
+  text-align: left;
+}
+#feed-options { min-width: 0; margin: 0; padding: 0; border: 0; }
+#feed-options legend { margin-bottom: .5rem; font-weight: 650; }
+#feed-options label { grid-template-columns: auto 1fr; align-items: center; padding: .3rem 0; }
+#feed-options input { margin-inline: 0 .45rem; }
+#share-status { color: var(--accent); }
+.viewer footer:has(#share:not([hidden])) { flex-wrap: wrap; }

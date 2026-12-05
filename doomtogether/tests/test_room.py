@@ -50,7 +50,7 @@ async def matches(socket, condition):
                 return data
 
 
-class RoomTest(unittest.IsolatedAsyncioTestCase):
+class RoomFixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -80,6 +80,22 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
         await socket.send_json({"type": "move", "direction": direction, "revision": revision})
         return await matches(socket, lambda data: data.get("revision") == revision + 1 and not data["busy"])
 
+
+    async def connect_media(self, socket):
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        self.addAsyncCleanup(peer.close)
+        tracks = {}
+        peer.on("track", lambda track: tracks.update({track.kind: track}))
+        peer.addTransceiver("video", direction="recvonly")
+        peer.addTransceiver("audio", direction="recvonly")
+        await peer.setLocalDescription(await peer.createOffer())
+        await socket.send_json({"type": "offer", "sdp": peer.localDescription.sdp})
+        answer = await matches(socket, lambda data: data["type"] == "answer")
+        await peer.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
+        return tracks
+
+
+class RoomTest(RoomFixture):
     async def test_mixing_and_exact_history_from_either_phone(self):
         one = await self.join("a", simulated_media=True)
         two = await self.join("b", simulated_media=True)
@@ -118,21 +134,8 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
         state = await matches(one, lambda d: d["viewers"] == 2)
         self.assertEqual(state["ready"], 0)
 
-        async def connect(socket):
-            peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-            self.addAsyncCleanup(peer.close)
-            tracks = {}
-            peer.on("track", lambda track: tracks.update({track.kind: track}))
-            peer.addTransceiver("video", direction="recvonly")
-            peer.addTransceiver("audio", direction="recvonly")
-            await peer.setLocalDescription(await peer.createOffer())
-            await socket.send_json({"type": "offer", "sdp": peer.localDescription.sdp})
-            answer = await matches(socket, lambda data: data["type"] == "answer")
-            await peer.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
-            return tracks
-
         with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
-            first, second = await asyncio.gather(connect(one), connect(two))
+            first, second = await asyncio.gather(self.connect_media(one), self.connect_media(two))
         await matches(one, lambda d: d["ready"] == 2)
         await self.move(one, 1, 0)
 

@@ -137,7 +137,9 @@ function roomLink() {
 
 function renderRoom() {
   const active = !!state.room;
-  get("room-status").textContent = active ? "Open" : "";
+  get("room-status").textContent = active ? (state.mode === "hero" ? "Hero · Open" : "Together · Open") : "";
+  get("mode-label").hidden = active;
+  get("mode").disabled = busy || !!state.setup;
   get("start").hidden = active;
   get("start").disabled = busy || selected.size < 2 || !!state.setup;
   get("selection-help").hidden = active || selected.size >= 2;
@@ -172,7 +174,7 @@ form.addEventListener("submit", event => {
   event.preventDefault();
   request("add", { label: form.label.value, provider: form.provider.value });
 });
-get("start").addEventListener("click", () => request("start", { ids: [...selected] }));
+get("start").addEventListener("click", () => request("start", { ids: [...selected], mode: get("mode").value }));
 get("stop").addEventListener("click", () => request("stop"));
 get("cancel").addEventListener("click", () => request("cancel", { id: state.setup }));
 get("done").addEventListener("click", () => request("done", { id: state.setup }));

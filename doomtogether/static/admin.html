@@ -34,6 +34,12 @@
     </section>
     <section class="panel" id="room" aria-labelledby="room-title">
       <div class="section-title"><h2 id="room-title">Room</h2><span id="room-status"></span></div>
+      <label id="mode-label">Mode
+        <select id="mode">
+          <option value="together">Together</option>
+          <option value="hero">Hero</option>
+        </select>
+      </label>
       <button id="start" type="button" disabled>Start room</button>
       <p id="selection-help">Select at least two signed-in accounts.</p>
       <div id="invite" hidden>

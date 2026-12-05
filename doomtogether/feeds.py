@@ -163,7 +163,9 @@ class BrowserFeed:
 
     async def navigate(self, page, url):
         try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=14000)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=14000)
+            if response is not None and response.status >= 400:
+                raise FeedError(f"{self.provider.label} did not load.")
         except BrowserError as exc:
             raise FeedError(f"{self.provider.label} did not load.") from exc
 
@@ -235,7 +237,7 @@ class BrowserFeed:
             self.replay = await self.context.new_page()
         await self.replay.bring_to_front()
         await self.navigate(self.replay, url)
-        if await self.find_post(self.replay) != url:
+        if await self.find_post(self.replay) != url or await self.replay.locator("input[type=password]").first.is_visible():
             raise FeedError("That post is unavailable.")
 
     async def close(self):

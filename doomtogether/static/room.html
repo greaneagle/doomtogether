@@ -12,19 +12,27 @@
   <main id="viewer">
     <video id="stream" autoplay playsinline muted></video>
     <header>
-      <strong>DoomTogether</strong>
+      <strong id="room-name">DoomTogether</strong>
       <span id="people" aria-label="Connected viewers"></span>
     </header>
     <section class="center" id="overlay" aria-live="polite">
       <p id="status">Connecting…</p>
       <button id="first" type="button" hidden>Start scrolling</button>
+      <form id="feed-picker" hidden>
+        <fieldset id="feed-options"><legend>Choose your feeds</legend></fieldset>
+        <button id="choose" type="submit" disabled>Use selected feeds</button>
+      </form>
     </section>
     <div id="swipe" aria-label="Swipe up for next or down for previous"></div>
     <footer>
-      <div class="attribution"><strong id="account"></strong><small id="source"></small></div>
+      <div class="attribution">
+        <strong id="account"></strong><small id="source"></small>
+        <small id="share-status" role="status" hidden></small>
+      </div>
       <div class="controls">
         <button id="back" class="quiet" type="button" aria-label="Previous clip" disabled>↑</button>
         <button id="next" class="quiet" type="button" aria-label="Next clip" disabled>↓</button>
+        <button id="share" type="button" hidden>Insta Share</button>
         <button id="sound" class="quiet" type="button" aria-pressed="false">Sound off</button>
       </div>
     </footer>

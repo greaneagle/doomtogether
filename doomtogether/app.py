@@ -8,6 +8,7 @@ import secrets
 import shutil
 import signal
 import socket as net_socket
+from tempfile import TemporaryDirectory
 from contextlib import suppress
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from playwright.async_api import Error as BrowserError, async_playwright
 
 from feeds import BrowserFeed, FeedError, PROVIDERS, output, spawn, stop_process
 from media import Capture
-from room import Room
+from room import HeroRoom, Room
 
 ROOT = Path(__file__).parent
 DATA = Path(os.environ.get("DT_DATA", "/data"))
@@ -81,6 +82,7 @@ class Server:
         self.feeds = {}
         self.room = None
         self.setup = None
+        self.guest_profiles = None
         self.admin_lock = asyncio.Lock()
 
     def save(self):
@@ -101,6 +103,7 @@ class Server:
             "providers": {key: value.label for key, value in PROVIDERS.items()},
             "setup": self.setup,
             "room": self.room.key if self.room else None,
+            "mode": self.room.mode if self.room else None,
             "roomPort": ROOM_PORT,
         }
 
@@ -127,7 +130,7 @@ class Server:
                         raise web.HTTPConflict(text="The sign-in session has changed. Refresh Home Assistant.")
                     await self.end_setup(action == "done")
                 elif action == "start":
-                    await self.start_room(body.get("ids"))
+                    await self.start_room(body.get("ids"), body.get("mode", "together"))
                 else:
                     raise web.HTTPNotFound()
             except FeedError as exc:
@@ -183,7 +186,7 @@ class Server:
                 self.accounts[key]["ready"] = True
                 self.save()
 
-    async def start_room(self, keys):
+    async def start_room(self, keys, mode="together"):
         if self.setup:
             raise web.HTTPConflict(text="Finish account setup before starting a room.")
         if (not isinstance(keys, list) or not 2 <= len(keys) <= MAX_ACCOUNTS
@@ -192,13 +195,30 @@ class Server:
         feeds = [self.browser(key) for key in keys]
         if not all(feed.account["ready"] for feed in feeds):
             raise web.HTTPConflict(text="Sign in to each selected account first.")
-        self.room = Room(feeds, self.capture_factory())
+        if mode == "together":
+            self.room = Room(feeds, self.capture_factory())
+        elif mode == "hero":
+            self.guest_profiles = TemporaryDirectory(prefix="dt-hero-")
+            profiles = Path(self.guest_profiles.name)
+
+            def guest_feed(provider):
+                account = {"id": secrets.token_hex(8), "label": "Insta Share", "provider": provider}
+                return BrowserFeed(account, profiles, self.chromium)
+
+            self.room = HeroRoom(feeds, self.capture_factory, guest_feed)
+        else:
+            raise web.HTTPBadRequest(text="Choose a room mode.")
 
     async def stop_room(self):
         if self.room:
             room, self.room = self.room, None
-            await room.close()
-            await asyncio.gather(*(feed.close() for feed in room.feeds))
+            try:
+                await room.close()
+            finally:
+                await asyncio.gather(*(feed.close() for feed in room.feeds), return_exceptions=True)
+                if self.guest_profiles:
+                    self.guest_profiles.cleanup()
+                    self.guest_profiles = None
 
     async def vnc(self, request):
         key = request.match_info["key"]
@@ -278,9 +298,10 @@ class Server:
                 await socket.close(code=4001, message=b"Room unavailable")
                 return socket
             old = room.members.get(member)
-            if len(room.members) >= 2 and old is None:
+            if not room.allows_join(member):
                 await socket.close(code=4002, message=b"Room full")
                 return socket
+            lane = room.lane_for(member)
             room.members[member] = socket
             room.ready_members.discard(member)
             if old:
@@ -298,7 +319,7 @@ class Server:
                 if data.get("type") == "offer" and isinstance(data.get("sdp"), str):
                     if peer or room.members.get(member) is not socket:
                         continue
-                    tracks = room.capture.subscribe()
+                    tracks = lane.capture.subscribe()
                     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
 
                     @peer.on("connectionstatechange")
@@ -320,10 +341,8 @@ class Server:
                         await socket.send_json({"type": "answer", "sdp": peer.localDescription.sdp})
                     except (ValueError, TypeError, IndexError, OSError, InvalidAccessError, InvalidStateError):
                         await socket.close(code=4004, message=b"Playback unavailable")
-                elif data.get("type") == "move" and room.members.get(member) is socket:
-                    direction, revision = data.get("direction"), data.get("revision")
-                    if type(direction) is int and direction in (-1, 1) and type(revision) is int:
-                        room.schedule_move(direction, revision)
+                elif room.members.get(member) is socket:
+                    await lane.command(member, data)
         finally:
             cleanup = [socket.close()]
             if room and isinstance(member, str) and room.members.get(member) is socket:

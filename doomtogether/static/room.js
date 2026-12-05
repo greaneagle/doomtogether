@@ -16,34 +16,78 @@ let state = null;
 let live = false;
 let startY = null;
 let attempts = 0;
+const selected = new Set();
+let choiceSignature = '';
 
 function show(text) {
   get("status").textContent = text;
   get("status").hidden = !text;
-  get("overlay").hidden = !text && get("first").hidden;
+  get("overlay").hidden = !text && get("first").hidden && get("feed-picker").hidden;
+}
+
+function renderChoices(choices, maxChoices) {
+  const available = new Set(choices.map(feed => feed.id));
+  for (const id of selected) if (!available.has(id)) selected.delete(id);
+  const control = get("feed-options");
+  const signature = JSON.stringify([choices, maxChoices]);
+  if (signature !== choiceSignature) {
+    choiceSignature = signature;
+    for (const label of control.querySelectorAll("label")) label.remove();
+    for (const feed of choices) {
+      const row = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = feed.id;
+      check.checked = selected.has(feed.id);
+      const text = document.createElement("span");
+      text.textContent = `${feed.label} · ${feed.provider}`;
+      row.append(check, text);
+      control.append(row);
+    }
+  }
+  for (const input of control.querySelectorAll("input")) {
+    input.disabled = !input.checked && selected.size >= maxChoices;
+  }
+  get("choose").disabled = !live || !selected.size || selected.size > maxChoices;
 }
 
 function render() {
-  const ready = state && state.ready === 2 && !state.busy && live;
+  const hero = state?.mode === "hero";
+  const ready = Boolean(state?.canMove && !state.busy && live);
+  const choosing = hero && !state.selected;
+  get("room-name").textContent = hero ? "Hero" : "DoomTogether";
   get("people").textContent = state ? `${state.viewers}/2` : "";
+  get("feed-picker").hidden = !choosing;
+  if (choosing) renderChoices(state.choices, state.maxChoices);
   get("first").hidden = !(ready && state.position === 0);
   get("back").disabled = !ready || state.position < 2;
   get("next").disabled = !ready || state.position === 0;
-  get("account").textContent = state?.account || "";
+  get("share").hidden = !hero;
+  get("share").disabled = !ready || !state.position;
+  get("account").textContent = state?.shared ? "Shared with you" : state?.account || "";
   get("source").textContent = state?.provider || "";
+  const pending = state?.pendingShares;
+  const shareStatus = state?.notice || (pending ? `${pending} queued ${pending === 1 ? "share" : "shares"}` : "");
+  get("share-status").textContent = shareStatus;
+  get("share-status").hidden = !shareStatus;
   if (!live || !state) show("Connecting…");
-  else if (state.viewers < 2) show("Waiting for the other phone…");
-  else if (state.ready < 2) show("Connecting the streams…");
+  else if (choosing) show("");
+  else if (!hero && state.viewers < 2) show("Waiting for the other phone…");
+  else if (!state.canMove) show("Connecting the streams…");
   else if (state.busy) show("Loading…");
   else if (state.error) show(state.error);
-  else if (!state.position) show("Both phones are connected.");
+  else if (!state.position && !hero) show("Both phones are connected.");
   else show("");
 }
 
+function send(data) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+}
+
 function move(direction) {
-  if (socket?.readyState !== WebSocket.OPEN || !live || !state || state.busy ||
-      state.ready !== 2 || (direction < 0 && state.position < 2)) return;
-  socket.send(JSON.stringify({ type: "move", direction, revision: state.revision }));
+  if (!live || !state?.canMove || state.busy ||
+      (direction < 0 && state.position < 2)) return;
+  send({ type: "move", direction, revision: state.revision });
 }
 
 async function offer(connection, channel) {
@@ -152,6 +196,17 @@ function connect() {
   };
 }
 
+get("feed-picker").addEventListener("change", event => {
+  const input = event.target;
+  if (input.checked) selected.add(input.value);
+  else selected.delete(input.value);
+  renderChoices(state.choices, state.maxChoices);
+});
+get("feed-picker").addEventListener("submit", event => {
+  event.preventDefault();
+  send({ type: "select", ids: [...selected] });
+});
+get("share").addEventListener("click", () => send({ type: "share", revision: state.revision }));
 get("first").addEventListener("click", () => move(1));
 get("next").addEventListener("click", () => move(1));
 get("back").addEventListener("click", () => move(-1));
