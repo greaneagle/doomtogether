@@ -11,6 +11,7 @@ sessionStorage.setItem(memberKey, member);
 let socket;
 let peer;
 let retry;
+let mediaTimer;
 let state = null;
 let live = false;
 let startY = null;
@@ -74,6 +75,9 @@ function connect() {
     show(key ? "This browser cannot play the room stream." : "Open an invite link to join.");
     return;
   }
+  live = false;
+  state = null;
+  render();
   const url = new URL("ws", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   url.hash = "";
@@ -87,12 +91,18 @@ function connect() {
     stream.addTrack(event.track);
     video.play().catch(() => {});
   };
+  mediaTimer = setTimeout(() => channel.close(), 12000);
   connection.onconnectionstatechange = () => {
     if (peer !== connection) return;
     if (connection.connectionState === "connected") {
+      clearTimeout(mediaTimer);
       live = true;
       attempts = 0;
-      if (channel.readyState === WebSocket.OPEN) channel.send(JSON.stringify({ type: "ready" }));
+      render();
+    } else if (connection.connectionState === "disconnected") {
+      live = false;
+      clearTimeout(mediaTimer);
+      mediaTimer = setTimeout(() => channel.close(), 5000);
       render();
     } else if (connection.connectionState === "failed") {
       channel.close();
@@ -121,6 +131,7 @@ function connect() {
   };
   channel.onclose = event => {
     if (socket !== channel) return;
+    clearTimeout(mediaTimer);
     peer = null;
     connection.close();
     live = false;
@@ -168,6 +179,7 @@ document.addEventListener("keydown", event => {
 });
 window.addEventListener("pagehide", () => {
   clearTimeout(retry);
+  clearTimeout(mediaTimer);
   const channel = socket;
   socket = null;
   channel?.close();

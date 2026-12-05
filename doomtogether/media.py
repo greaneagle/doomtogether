@@ -1,10 +1,12 @@
 import asyncio
+import logging
 import os
 import subprocess
 from fractions import Fraction
 
 from aiortc import MediaStreamTrack
 from aiortc.contrib.media import MediaRelay
+from aiortc.mediastreams import MediaStreamError
 from av import AudioFrame, VideoFrame
 
 from feeds import HEIGHT as DESKTOP_HEIGHT, WIDTH as DESKTOP_WIDTH, spawn, stop_process
@@ -26,6 +28,8 @@ class Video(MediaStreamTrack):
         self.timestamp = -1
 
     async def recv(self):
+        if self.readyState != "live":
+            raise MediaStreamError
         loop = asyncio.get_running_loop()
         if self.started is None:
             self.started = loop.time()
@@ -57,6 +61,8 @@ class Audio(MediaStreamTrack):
         self.timestamp = -AUDIO_SAMPLES
 
     async def recv(self):
+        if self.readyState != "live":
+            raise MediaStreamError
         loop = asyncio.get_running_loop()
         if self.started is None:
             self.started = loop.time()
@@ -103,6 +109,7 @@ class Capture:
                     self.video = data
                     self.ready.set()
         except (OSError, asyncio.IncompleteReadError):
+            logging.warning("%s capture stopped", "Audio" if audio else "Video")
             if not audio:
                 self.video = None
                 self.failed.set()

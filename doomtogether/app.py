@@ -8,11 +8,12 @@ import secrets
 import shutil
 import signal
 import socket as net_socket
+from contextlib import suppress
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+from aiortc.exceptions import InvalidAccessError, InvalidStateError
 from playwright.async_api import Error as BrowserError, async_playwright
 
 from feeds import BrowserFeed, FeedError, PROVIDERS, output, spawn, stop_process
@@ -122,6 +123,8 @@ class Server:
                 elif action == "setup":
                     await self.start_setup(body.get("id"))
                 elif action in {"done", "cancel"}:
+                    if not self.setup or body.get("id") != self.setup:
+                        raise web.HTTPConflict(text="The sign-in session has changed. Refresh Home Assistant.")
                     await self.end_setup(action == "done")
                 elif action == "start":
                     await self.start_room(body.get("ids"))
@@ -151,7 +154,12 @@ class Server:
             await self.end_setup(False)
         feed = self.browser(key)
         await feed.close()
-        await asyncio.to_thread(shutil.rmtree, feed.profile, True)
+        try:
+            await asyncio.to_thread(shutil.rmtree, feed.profile)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise FeedError("The saved browser profile could not be removed.") from exc
         self.feeds.pop(key)
         del self.accounts[key]
         self.save()
@@ -199,55 +207,57 @@ class Server:
         feed = self.browser(key)
         if feed.vnc is not None:
             raise web.HTTPConflict(text="The sign-in browser is already open.")
-        bridge, child = net_socket.socketpair()
         websocket = web.WebSocketResponse(protocols=("binary",), heartbeat=20, max_msg_size=256 * 1024)
         await websocket.prepare(request)
+        bridge, child = net_socket.socketpair()
+        process = writer = None
+        tasks = []
         try:
             process = await spawn("x11vnc", "-inetd", "-display", feed.display,
                                   "-auth", str(feed.xauthority), "-nopw",
                                   stdin=child, stdout=child)
+            child.close()
+            if self.setup != key or feed.vnc is not None:
+                return websocket
+            feed.vnc = process
+            reader, writer = await asyncio.open_connection(sock=bridge)
+
+            async def to_browser():
+                while data := await reader.read(65536):
+                    await websocket.send_bytes(data)
+
+            async def to_vnc():
+                async for message in websocket:
+                    if message.type == WSMsgType.BINARY:
+                        writer.write(message.data)
+                        await writer.drain()
+
+            tasks = [asyncio.create_task(fn()) for fn in (to_browser, to_vnc)]
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         except OSError:
-            bridge.close()
-            await websocket.close()
-            return websocket
+            logging.warning("The sign-in browser connection failed")
         finally:
             child.close()
-        if self.setup != key or feed.vnc is not None:
-            bridge.close()
-            await stop_process(process)
-            await websocket.close()
-            return websocket
-        feed.vnc = process
-        reader, writer = await asyncio.open_connection(sock=bridge)
-
-        async def to_browser():
-            while data := await reader.read(65536):
-                await websocket.send_bytes(data)
-
-        async def to_vnc():
-            async for message in websocket:
-                if message.type == WSMsgType.BINARY:
-                    writer.write(message.data)
-                    await writer.drain()
-
-        tasks = [asyncio.create_task(fn()) for fn in (to_browser, to_vnc)]
-        try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            writer.close()
-            await writer.wait_closed()
-            await stop_process(process)
-            if feed.vnc is process:
-                feed.vnc = None
-            await websocket.close()
+            if writer:
+                writer.close()
+                with suppress(OSError, asyncio.TimeoutError):
+                    await asyncio.wait_for(writer.wait_closed(), 2)
+            else:
+                bridge.close()
+            try:
+                await stop_process(process)
+            finally:
+                if feed.vnc is process:
+                    feed.vnc = None
+                await websocket.close()
         return websocket
 
     async def guest(self, request):
         origin = request.headers.get("Origin")
-        if origin is not None and (urlsplit(origin).scheme != "http" or urlsplit(origin).netloc != request.host):
+        if origin is not None and origin != f"http://{request.host}":
             raise web.HTTPForbidden()
         socket = web.WebSocketResponse(heartbeat=15, max_msg_size=64 * 1024)
         await socket.prepare(request)
@@ -286,37 +296,45 @@ class Server:
                 if not isinstance(data, dict):
                     continue
                 if data.get("type") == "offer" and isinstance(data.get("sdp"), str):
-                    if peer:
-                        await peer.close()
-                        for track in tracks:
-                            track.stop()
+                    if peer or room.members.get(member) is not socket:
+                        continue
                     tracks = room.capture.subscribe()
                     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+
+                    @peer.on("connectionstatechange")
+                    async def update_readiness():
+                        if room.members.get(member) is not socket or room.closed:
+                            return
+                        if peer.connectionState == "connected":
+                            room.ready_members.add(member)
+                            await room.publish()
+                        elif peer.connectionState in {"failed", "closed"}:
+                            room.ready_members.discard(member)
+                            await room.publish()
+
                     try:
                         await peer.setRemoteDescription(RTCSessionDescription(data["sdp"], "offer"))
                         for track in tracks:
                             peer.addTrack(track)
                         await peer.setLocalDescription(await peer.createAnswer())
                         await socket.send_json({"type": "answer", "sdp": peer.localDescription.sdp})
-                    except (ValueError, TypeError, IndexError, ConnectionError):
+                    except (ValueError, TypeError, IndexError, OSError, InvalidAccessError, InvalidStateError):
                         await socket.close(code=4004, message=b"Playback unavailable")
-                elif data.get("type") == "ready" and room.members.get(member) is socket:
-                    room.ready_members.add(member)
-                    await room.publish()
                 elif data.get("type") == "move" and room.members.get(member) is socket:
                     direction, revision = data.get("direction"), data.get("revision")
                     if type(direction) is int and direction in (-1, 1) and type(revision) is int:
                         room.schedule_move(direction, revision)
         finally:
+            cleanup = [socket.close()]
             if room and isinstance(member, str) and room.members.get(member) is socket:
                 room.members.pop(member)
                 room.ready_members.discard(member)
-                await asyncio.shield(room.publish())
-            if peer:
-                await peer.close()
+                cleanup.append(room.publish())
             for track in tracks:
                 track.stop()
-            await socket.close()
+            if peer:
+                cleanup.append(peer.close())
+            await asyncio.shield(asyncio.gather(*cleanup, return_exceptions=True))
         return socket
 
     def admin_app(self):

@@ -5,7 +5,8 @@ const form = get("account-form");
 const selected = new Set();
 let state = null;
 let rfb = null;
-let connectedId = null;
+let setupId = null;
+let setupConnected = false;
 let busy = false;
 
 function message(text = "") {
@@ -81,22 +82,44 @@ function renderAccounts() {
   }
 }
 
+function openSetup(id) {
+  setupConnected = false;
+  get("done").disabled = true;
+  get("reconnect").hidden = true;
+  const url = new URL(`vnc/${id}`, window.location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const connection = new RFB(get("screen"), url.href);
+  rfb = connection;
+  connection.scaleViewport = true;
+  connection.addEventListener("connect", () => {
+    if (rfb !== connection) return;
+    setupConnected = true;
+    get("done").disabled = busy;
+    message();
+  });
+  connection.addEventListener("disconnect", () => {
+    if (rfb !== connection) return;
+    rfb = null;
+    setupConnected = false;
+    get("done").disabled = true;
+    get("reconnect").hidden = false;
+    message("The sign-in browser disconnected.");
+  });
+}
+
 function renderSetup() {
   get("setup").hidden = !state.setup;
   get("cancel").disabled = busy;
-  get("done").disabled = busy;
-  if (state.setup === connectedId) return;
-  if (rfb) rfb.disconnect();
+  get("done").disabled = busy || !setupConnected;
+  get("reconnect").disabled = busy;
+  if (state.setup === setupId) return;
+  const old = rfb;
   rfb = null;
-  connectedId = state.setup;
-  if (!connectedId) return;
-  const url = new URL(`vnc/${connectedId}`, window.location.href);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  rfb = new RFB(get("screen"), url.href);
-  rfb.scaleViewport = true;
-  rfb.addEventListener("disconnect", event => {
-    if (!event.detail.clean && get("setup").hidden === false) message("The sign-in browser disconnected.");
-  });
+  old?.disconnect();
+  setupConnected = false;
+  setupId = state.setup;
+  if (!setupId) return;
+  openSetup(setupId);
   get("setup").scrollIntoView({ block: "nearest" });
 }
 
@@ -151,8 +174,11 @@ form.addEventListener("submit", event => {
 });
 get("start").addEventListener("click", () => request("start", { ids: [...selected] }));
 get("stop").addEventListener("click", () => request("stop"));
-get("cancel").addEventListener("click", () => request("cancel"));
-get("done").addEventListener("click", () => request("done"));
+get("cancel").addEventListener("click", () => request("cancel", { id: state.setup }));
+get("done").addEventListener("click", () => request("done", { id: state.setup }));
+get("reconnect").addEventListener("click", () => {
+  if (setupId && !rfb) openSetup(setupId);
+});
 get("copy").addEventListener("click", async () => {
   const input = get("room-link");
   try {

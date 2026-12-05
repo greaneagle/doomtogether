@@ -33,7 +33,10 @@ class Provider:
             return None
         if not re.fullmatch(self.pattern, parts.path):
             return None
-        return urlunsplit(("https", parts.hostname, parts.path.rstrip("/"), "", ""))
+        path = parts.path.rstrip("/")
+        if parts.hostname in ("www.instagram.com", "instagram.com"):
+            path = path.replace("/reels/", "/reel/", 1)
+        return urlunsplit(("https", self.domains[0], path, "", ""))
 
 
 PROVIDERS = {
@@ -153,6 +156,7 @@ class BrowserFeed:
         self.cursor = None
         await self.feed.bring_to_front()
         await self.navigate(self.feed, self.provider.login)
+
     async def stop_login(self):
         await stop_process(self.vnc)
         self.vnc = None
@@ -167,6 +171,9 @@ class BrowserFeed:
         post = self.provider.post(page.url)
         if post:
             return post
+        location = urlsplit(page.url)
+        if location.scheme != "https" or location.hostname not in self.provider.domains:
+            return None
         try:
             links = await page.evaluate(VISIBLE_POST_LINKS, self.provider.pattern)
         except BrowserError:

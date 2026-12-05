@@ -27,7 +27,10 @@
       <div class="section-title"><h2 id="setup-title">Sign in</h2><button id="cancel" class="quiet" type="button">Cancel</button></div>
       <p>Sign in in the browser below, then select Done.</p>
       <div id="screen" tabindex="0"></div>
-      <button id="done" type="button">Done</button>
+      <div class="actions">
+        <button id="done" type="button" disabled>Done</button>
+        <button id="reconnect" class="quiet" type="button" hidden>Reconnect</button>
+      </div>
     </section>
     <section class="panel" id="room" aria-labelledby="room-title">
       <div class="section-title"><h2 id="room-title">Room</h2><span id="room-status"></span></div>

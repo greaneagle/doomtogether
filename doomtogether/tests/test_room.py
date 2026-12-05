@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,9 +7,10 @@ from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+from aiortc.mediastreams import MediaStreamError
 
 from app import Server
-from feeds import FeedError, PROVIDERS
+from feeds import FeedError, PROVIDERS, spawn
 from media import Capture, HEIGHT, WIDTH
 
 
@@ -65,11 +67,13 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
             self.server.accounts[key] = feed.account
         await self.server.start_room(["a", "b"])
 
-    async def join(self, member, key=None):
+    async def join(self, member, key=None, simulated_media=False):
         socket = await self.guest.ws_connect("/ws")
         await socket.send_json({"key": key or self.server.room.key, "member": member * 32})
-        if key is None and member in ("a", "b"):
-            await socket.send_json({"type": "ready"})
+        if simulated_media:
+            await matches(socket, lambda d: d["type"] == "state")
+            self.server.room.ready_members.add(member * 32)
+            await self.server.room.publish()
         return socket
 
     async def move(self, socket, direction, revision):
@@ -77,7 +81,8 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
         return await matches(socket, lambda data: data.get("revision") == revision + 1 and not data["busy"])
 
     async def test_mixing_and_exact_history_from_either_phone(self):
-        one, two = await self.join("a"), await self.join("b")
+        one = await self.join("a", simulated_media=True)
+        two = await self.join("b", simulated_media=True)
         await matches(one, lambda d: d["ready"] == 2)
         alex = await self.move(one, 1, 0)
         self.assertEqual(alex["account"], "Alex")
@@ -93,7 +98,8 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
         invalid = await self.join("a", "bad")
         await invalid.receive(timeout=2)
         self.assertEqual(invalid.close_code, 4001)
-        one, two = await self.join("a"), await self.join("b")
+        one = await self.join("a", simulated_media=True)
+        two = await self.join("b", simulated_media=True)
         await matches(one, lambda d: d["ready"] == 2)
         third = await self.join("c")
         await third.receive(timeout=2)
@@ -107,7 +113,10 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_webrtc_delivers_audio_and_video_to_two_viewers(self):
         one, two = await self.join("a"), await self.join("b")
-        await matches(one, lambda d: d["ready"] == 2)
+        await one.send_json({"type": "ready"})
+        await two.send_json({"type": "ready"})
+        state = await matches(one, lambda d: d["viewers"] == 2)
+        self.assertEqual(state["ready"], 0)
 
         async def connect(socket):
             peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -124,6 +133,7 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
 
         with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
             first, second = await asyncio.gather(connect(one), connect(two))
+        await matches(one, lambda d: d["ready"] == 2)
         await self.move(one, 1, 0)
 
         async def verify(tracks):
@@ -138,6 +148,49 @@ class RoomTest(unittest.IsolatedAsyncioTestCase):
                 self.fail("First shared post did not reach the viewer")
 
         await asyncio.gather(verify(first), verify(second))
+
+    async def test_capture_tracks_end_when_the_room_closes(self):
+        capture = self.server.room.capture
+        tracks = capture.subscribe()
+        await asyncio.gather(*(track.recv() for track in tracks))
+        await self.server.stop_room()
+        for track in tracks:
+            with self.assertRaises(MediaStreamError):
+                async with asyncio.timeout(1):
+                    while True:
+                        await track.recv()
+
+    def test_instagram_post_aliases_have_one_history_url(self):
+        provider = PROVIDERS["instagram"]
+        self.assertEqual(provider.post("https://instagram.com/reels/abc/?igsh=abc"),
+                         provider.post("https://www.instagram.com/reel/abc/"))
+        self.assertIsNone(provider.post("https://www.instagram.com/accounts/login/"))
+
+    async def test_signin_bridge_can_reconnect_after_disconnect(self):
+        await self.server.stop_room()
+        self.server.setup = "a"
+        self.a.vnc = None
+        self.a.display = ":1"
+        self.a.xauthority = self.server.data / "xauth"
+        novnc = self.server.data / "novnc"
+        (novnc / "core").mkdir(parents=True)
+        (novnc / "vendor").mkdir()
+
+        async def echo(*args, **kwargs):
+            return await spawn(sys.executable, "-c",
+                               "import os; data = os.read(0, 10); os.write(1, data)", **kwargs)
+
+        with patch("app.ADMIN_PEER", "127.0.0.1"), patch("app.NOVNC", novnc), patch("app.spawn", echo):
+            async with TestClient(TestServer(self.server.admin_app())) as admin:
+                invalid = await admin.post("/api/done", json={"id": "b"})
+                self.assertEqual(invalid.status, 409)
+                self.assertEqual(self.server.setup, "a")
+                for _ in range(2):
+                    socket = await admin.ws_connect("/vnc/a", protocols=("binary",))
+                    await socket.send_bytes(b"hello")
+                    self.assertEqual(await socket.receive_bytes(timeout=2), b"hello")
+                    await socket.receive(timeout=2)
+                    self.assertIsNone(self.a.vnc)
 
     async def test_ingress_gate(self):
         novnc = self.server.data / "novnc"
