@@ -25,7 +25,15 @@
     </section>
     <section class="panel" id="setup" aria-labelledby="setup-title" hidden>
       <div class="section-title"><h2 id="setup-title">Sign in</h2><button id="cancel" class="quiet" type="button">Cancel</button></div>
-      <p>Sign in in the browser below, then select Done.</p>
+      <p>Tap the sign-in field below, then use Keyboard to type.</p>
+      <div id="signin-keys" class="actions">
+        <button id="keyboard" class="quiet" type="button" aria-pressed="false" disabled>Keyboard</button>
+        <button class="quiet" type="button" data-remote-key="Tab" disabled>Tab</button>
+        <button class="quiet" type="button" data-remote-key="Enter" disabled>Enter</button>
+        <input id="remote-input" type="password" inputmode="text" enterkeyhint="go"
+               aria-label="Remote keyboard input" autocomplete="off" autocapitalize="off"
+               spellcheck="false" tabindex="-1" disabled>
+      </div>
       <div id="screen" tabindex="0"></div>
       <div class="actions">
         <button id="done" type="button" disabled>Done</button>

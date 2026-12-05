@@ -1,4 +1,7 @@
 import RFB from "../novnc/core/rfb.js";
+import KeyTable from "../novnc/core/input/keysym.js";
+import keysyms from "../novnc/core/input/keysymdef.js";
+import { attachRemoteKeyboard } from "./remote-keyboard.js";
 
 const get = id => document.getElementById(id);
 const form = get("account-form");
@@ -8,6 +11,14 @@ let rfb = null;
 let setupId = null;
 let setupConnected = false;
 let busy = false;
+const keyboard = attachRemoteKeyboard({
+  input: get("remote-input"),
+  toggle: get("keyboard"),
+  extraKeys: get("signin-keys").querySelectorAll("[data-remote-key]"),
+  lookup: keysyms.lookup,
+  specialKeys: { Backspace: KeyTable.XK_BackSpace, Enter: KeyTable.XK_Return, Tab: KeyTable.XK_Tab },
+  getConnection: () => rfb,
+});
 
 function message(text = "") {
   get("notice").textContent = text;
@@ -84,6 +95,7 @@ function renderAccounts() {
 
 function openSetup(id) {
   setupConnected = false;
+  keyboard.setEnabled(false);
   get("done").disabled = true;
   get("reconnect").hidden = true;
   const url = new URL(`vnc/${id}`, window.location.href);
@@ -94,11 +106,13 @@ function openSetup(id) {
   connection.addEventListener("connect", () => {
     if (rfb !== connection) return;
     setupConnected = true;
+    keyboard.setEnabled(!busy);
     get("done").disabled = busy;
     message();
   });
   connection.addEventListener("disconnect", () => {
     if (rfb !== connection) return;
+    keyboard.setEnabled(false);
     rfb = null;
     setupConnected = false;
     get("done").disabled = true;
@@ -112,6 +126,7 @@ function renderSetup() {
   get("cancel").disabled = busy;
   get("done").disabled = busy || !setupConnected;
   get("reconnect").disabled = busy;
+  keyboard.setEnabled(!busy && !!state.setup && setupConnected);
   if (state.setup === setupId) return;
   const old = rfb;
   rfb = null;
