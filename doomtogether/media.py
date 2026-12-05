@@ -129,8 +129,9 @@ class Capture:
         self.tasks = [
             asyncio.create_task(self.pump(video, WIDTH * HEIGHT * 3 // 2,
                                           env=dict(os.environ, XAUTHORITY=str(feed.xauthority)))),
-            asyncio.create_task(self.pump(audio, AUDIO_SAMPLES * 4, audio=True)),
         ]
+        if feed.module is not None:
+            self.tasks.append(asyncio.create_task(self.pump(audio, AUDIO_SAMPLES * 4, audio=True)))
         try:
             await asyncio.wait_for(self.ready.wait(), 5)
             if self.failed.is_set():

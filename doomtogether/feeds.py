@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import re
 import secrets
@@ -72,8 +73,8 @@ VISIBLE_POST_LINKS = """
 """
 
 
-async def spawn(*args, **kwargs):
-    return await asyncio.create_subprocess_exec(*args, stderr=subprocess.DEVNULL, **kwargs)
+async def spawn(*args, stderr=subprocess.DEVNULL, **kwargs):
+    return await asyncio.create_subprocess_exec(*args, stderr=stderr, **kwargs)
 
 
 async def stop_process(process):
@@ -89,12 +90,14 @@ async def stop_process(process):
 
 
 async def output(*args):
-    process = await spawn(*args, stdout=subprocess.PIPE)
+    process = await spawn(*args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        data, _ = await asyncio.wait_for(process.communicate(), 8)
+        data, error = await asyncio.wait_for(process.communicate(), 8)
     finally:
         await stop_process(process)
     if process.returncode:
+        if args[0] == "pactl":
+            logging.warning("PulseAudio command failed: %s", error.decode(errors="replace").strip())
         raise FeedError(f"{args[0]} could not start the feed.")
     return data.decode().strip()
 
@@ -112,7 +115,7 @@ class BrowserFeed:
         self.feed = self.replay = None
         self.cursor = None
 
-    async def start(self):
+    async def start(self, *, audio=True):
         if self.context is not None:
             return
         try:
@@ -134,13 +137,20 @@ class BrowserFeed:
             await output("xauth", "-f", str(self.xauthority), "add", self.display, ".", cookie)
             env = dict(os.environ, DISPLAY=self.display, PULSE_SINK=self.sink, XAUTHORITY=str(self.xauthority))
             self.wm = await spawn("openbox", env=env)
-            self.module = await output("pactl", "load-module", "module-null-sink",
-                                       f"sink_name={self.sink}", "rate=48000", "channels=2")
+            if audio:
+                try:
+                    self.module = await output("pactl", "load-module", "module-null-sink",
+                                               f"sink_name={self.sink}", "rate=48000", "channels=2")
+                except (FeedError, asyncio.TimeoutError, OSError):
+                    logging.warning("Continuing with video because the account audio sink is unavailable")
+            browser_args = ["--kiosk", "--no-first-run", f"--window-size={WIDTH},{HEIGHT}",
+                            "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required"]
+            if self.module is None:
+                browser_args.append("--mute-audio")
             self.context = await self.chromium.launch_persistent_context(
                 str(self.profile), executable_path=BROWSER, headless=False, env=env,
                 no_viewport=True, timeout=16000,
-                args=["--kiosk", "--no-first-run", f"--window-size={WIDTH},{HEIGHT}",
-                      "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required"],
+                args=browser_args,
             )
             self.context.on("close", lambda *_: setattr(self, "context", None))
             self.feed = self.context.pages[0] if self.context.pages else await self.context.new_page()
@@ -152,7 +162,7 @@ class BrowserFeed:
             raise
 
     async def open_login(self):
-        await self.start()
+        await self.start(audio=False)
         self.cursor = None
         await self.feed.bring_to_front()
         await self.navigate(self.feed, self.provider.login)
@@ -257,6 +267,6 @@ class BrowserFeed:
         if self.module:
             try:
                 await output("pactl", "unload-module", self.module)
-            except FeedError:
+            except (FeedError, asyncio.TimeoutError, OSError):
                 pass
             self.module = None

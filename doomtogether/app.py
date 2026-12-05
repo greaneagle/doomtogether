@@ -9,7 +9,7 @@ import shutil
 import signal
 import socket as net_socket
 from tempfile import TemporaryDirectory
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -17,7 +17,7 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.exceptions import InvalidAccessError, InvalidStateError
 from playwright.async_api import Error as BrowserError, async_playwright
 
-from feeds import BrowserFeed, FeedError, PROVIDERS, output, spawn, stop_process
+from feeds import BrowserFeed, FeedError, PROVIDERS, spawn, stop_process
 from media import Capture
 from room import HeroRoom, Room
 
@@ -382,15 +382,43 @@ def static_page(name):
     return handler
 
 
+@asynccontextmanager
+async def pulse_server():
+    runtime = Path(os.environ["PULSE_RUNTIME_PATH"])
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    socket_path = runtime / "native"
+    socket_path.unlink(missing_ok=True)
+    process = None
+    try:
+        try:
+            process = await spawn(
+                "pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no",
+                "--exit-idle-time=-1", "--disable-shm=yes", "--realtime=no",
+                "--high-priority=no", "--log-target=stderr",
+                "--load", f"module-native-protocol-unix socket={socket_path}",
+                stderr=None,
+            )
+            for _ in range(40):
+                if socket_path.is_socket() or process.returncode is not None:
+                    break
+                await asyncio.sleep(.1)
+            if not socket_path.is_socket():
+                logging.warning("The audio server did not start. Sign-in and video are still available.")
+        except OSError:
+            logging.exception("Could not start the audio server")
+        yield
+    finally:
+        await stop_process(process)
+
+
 async def main():
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    await output("pulseaudio", "--start", "--exit-idle-time=-1", "--log-target=stderr")
     done = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, done.set)
-    async with async_playwright() as playwright:
+    async with pulse_server(), async_playwright() as playwright:
         server = Server(playwright.chromium)
         runners = []
         try:
@@ -406,7 +434,6 @@ async def main():
             for runner in runners:
                 await runner.cleanup()
             await asyncio.gather(*(feed.close() for feed in server.feeds.values()))
-    await output("pulseaudio", "--kill")
 
 
 if __name__ == "__main__":
