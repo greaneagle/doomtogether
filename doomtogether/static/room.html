@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>DoomTogether</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="room.js"></script>
+</head>
+<body class="viewer">
+  <main id="viewer">
+    <video id="stream" autoplay playsinline muted></video>
+    <header>
+      <strong>DoomTogether</strong>
+      <span id="people" aria-label="Connected viewers"></span>
+    </header>
+    <section class="center" id="overlay" aria-live="polite">
+      <p id="status">Connecting…</p>
+      <button id="first" type="button" hidden>Start scrolling</button>
+    </section>
+    <div id="swipe" aria-label="Swipe up for next or down for previous"></div>
+    <footer>
+      <div class="attribution"><strong id="account"></strong><small id="source"></small></div>
+      <div class="controls">
+        <button id="back" class="quiet" type="button" aria-label="Previous clip" disabled>↑</button>
+        <button id="next" class="quiet" type="button" aria-label="Next clip" disabled>↓</button>
+        <button id="sound" class="quiet" type="button" aria-pressed="false">Sound off</button>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

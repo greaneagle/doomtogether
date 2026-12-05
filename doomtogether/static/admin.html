@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DoomTogether</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script type="module" src="assets/admin.js"></script>
+</head>
+<body class="admin">
+  <main>
+    <header class="masthead">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><rect x="4" y="6" width="17" height="24" rx="4"></rect><rect x="16" y="6" width="16" height="24" rx="4"></rect><path d="m15 13 8 5-8 5z"></path></svg>
+      <h1>DoomTogether</h1>
+    </header>
+    <p id="notice" role="status" hidden></p>
+    <section class="panel" aria-labelledby="accounts-title">
+      <div class="section-title"><h2 id="accounts-title">Accounts</h2></div>
+      <div id="accounts"></div>
+      <form id="account-form" autocomplete="off">
+        <label>Account name<input name="label" maxlength="36" placeholder="Your name" required></label>
+        <label>Service<select name="provider" required></select></label>
+        <button type="submit">Add account</button>
+      </form>
+    </section>
+    <section class="panel" id="setup" aria-labelledby="setup-title" hidden>
+      <div class="section-title"><h2 id="setup-title">Sign in</h2><button id="cancel" class="quiet" type="button">Cancel</button></div>
+      <p>Sign in in the browser below, then select Done.</p>
+      <div id="screen" tabindex="0"></div>
+      <button id="done" type="button">Done</button>
+    </section>
+    <section class="panel" id="room" aria-labelledby="room-title">
+      <div class="section-title"><h2 id="room-title">Room</h2><span id="room-status"></span></div>
+      <button id="start" type="button" disabled>Start room</button>
+      <p id="selection-help">Select at least two signed-in accounts.</p>
+      <div id="invite" hidden>
+        <label>LAN address<input id="address" placeholder="homeassistant.local" autocomplete="off"></label>
+        <div class="actions">
+          <a id="open" class="button" target="_blank" rel="noopener noreferrer">Open room</a>
+          <button id="copy" type="button" class="quiet">Copy link</button>
+          <button id="stop" type="button" class="quiet">Close room</button>
+        </div>
+        <input id="room-link" aria-label="Room link" readonly>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

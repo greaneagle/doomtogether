@@ -1,0 +1,18 @@
+name: DoomTogether
+version: "0.1.0"
+slug: doomtogether
+description: ""
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: manual
+init: true
+ingress: true
+ingress_port: 49221
+panel_icon: mdi:cellphone-play
+panel_admin: true
+host_network: true
+backup_exclude:
+  - profiles
+  - accounts.json

@@ -1,0 +1,5 @@
+aiohttp==3.13.3
+aiortc==1.14.0
+cryptography==46.0.5
+playwright==1.57.0
+pyopenssl==25.3.0
